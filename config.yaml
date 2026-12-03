@@ -1,0 +1,228 @@
+# =============================================================================
+# TechBridge — Smart Academic Hub & AI Course Recommender
+# Central configuration. Every module reads paths and parameters from here;
+# nothing is hardcoded in code. Relative paths resolve against this file's folder.
+# =============================================================================
+
+paths:
+  raw_data_path: data/raw/courses.csv
+  processed_data_path: data/processed/cleaned_courses.csv
+  db_path: data/techbridge.db
+
+# Maps the raw Coursera column names to the internal schema used everywhere else.
+columns:
+  url: url
+  price: price
+  course_by: provider
+  title: title
+  skills: skills
+  ratings: rating
+  reviews: num_reviews
+  "level, type and duration": level_type_duration
+
+preprocessing:
+  valid_levels: [Beginner, Intermediate, Advanced, Mixed]
+  default_level: Mixed          # used when a level cannot be parsed
+  default_price: Unknown        # used when price is missing
+
+# Computer Science filter.
+# A course is kept when EITHER
+#   (a) its title matches at least one `title_keywords` entry, OR
+#   (b) its skill tags are predominantly CS: at least `min_cs_skill_tags`
+#       tags match `skill_keywords` AND they make up >= `min_cs_skill_ratio`
+#       of all its tags.
+# Rule (b) is strict on purpose: Coursera skill tags are noisy (e.g. a
+# history course tagged "Algorithms"), so the title is the primary signal.
+cs_filter:
+  min_cs_skill_tags: 4
+  min_cs_skill_ratio: 0.55
+  title_keywords:
+    # programming & languages
+    - programming
+    - programación
+    - programmation
+    - programação
+    - programar
+    - learn to program
+    - coding
+    - code
+    - python
+    - java
+    - javascript
+    - c++
+    - c#
+    - sql
+    - nosql
+    - developer
+    # data & AI
+    - data science
+    - data sciences
+    - ciencia de datos
+    - machine learning
+    - aprendizaje automático
+    - apprentissage automatique
+    - deep learning
+    - artificial intelligence
+    - inteligencia artificial
+    - intelligence artificielle
+    - ai
+    - generative ai
+    - neural network
+    - natural language processing
+    - nlp
+    - machine translation
+    - computer vision
+    - tensorflow
+    - pytorch
+    - chatgpt
+    - prompt engineering
+    - llm
+    - data mining
+    - big data
+    - data analytics
+    - data analysis
+    - data engineering
+    - digital image
+    - image processing
+    # CS foundations
+    - computer science
+    - computer programming
+    - computing
+    - algorithm
+    - algorithms
+    - algoritmos
+    - data structure
+    - data structures
+    - operating system
+    - software
+    - informatics
+    - informática
+    - informatique
+    # web, mobile, cloud & infra
+    - web development
+    - web design
+    - html
+    - css
+    - android
+    - app development
+    - cloud
+    - aws
+    - azure
+    - google cloud
+    - devops
+    - docker
+    - kubernetes
+    - microservices
+    - linux
+    - git
+    - github
+    - api
+    - agile
+    - jira
+    - automation
+    # networks & security
+    - cybersecurity
+    - cyber security
+    - ciberseguridad
+    - cryptography
+    - encryption
+    - computer network
+    - networking
+    - tcp/ip
+    - blockchain
+    - data privacy
+    # hardware / emerging
+    - embedded
+    - iot
+    - internet of things
+    - arduino
+    - microcontroller
+    - microcontroleurs
+    - robotics
+    - quantum computing
+    - metaverse
+    - game development
+    - information technology
+    - it support
+  skill_keywords:
+    - programming
+    - computer programming
+    - python
+    - java
+    - javascript
+    - c++
+    - c programming
+    - sql
+    - nosql
+    - data science
+    - machine learning
+    - deep learning
+    - artificial intelligence
+    - neural network
+    - database
+    - web development
+    - front-end
+    - back-end
+    - cybersecurity
+    - computer security
+    - network security
+    - algorithm
+    - algorithms
+    - data structure
+    - software engineering
+    - software development
+    - software testing
+    - computer science
+    - theoretical computer science
+    - cloud computing
+    - cloud platforms
+    - distributed computing
+    - devops
+    - linux
+    - html
+    - css
+    - computer network
+    - computer networking
+    - blockchain
+    - computer vision
+    - natural language processing
+    - tensorflow
+    - git
+    - mobile development
+    - application development
+    - operating system
+    - information technology
+    - r programming
+    - data mining
+    - big data
+    - internet of things
+    - quantum computing
+    - cryptography
+    - api
+    - computer architecture
+    - data engineering
+    - computational thinking
+    - programming principles
+
+model:
+  top_n: 5
+  max_features: 5000
+  ngram_range: [1, 2]
+  min_similarity: 0.01          # results below this cosine score are dropped
+  evaluation_queries:
+    - python data structures
+    - machine learning
+    - sql databases
+    - cybersecurity
+    - cloud computing aws
+    - web development javascript
+
+app:
+  title: "TechBridge — Smart Academic Hub & AI Course Recommender"
+  page_icon: ":material/school:"
+  layout: wide
+  roles: [Producer, Consumer]
+  resource_types: [Summary, Video, Training]
+  max_upload_mb: 5
+  top_skills_n: 10
+  top_providers_n: 10 
