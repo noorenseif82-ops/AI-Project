@@ -1,0 +1,22 @@
+# Virtual environment (recreate with: python -m venv .venv && pip install -r requirements.txt)
+.venv/
+venv/
+env/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local SQLite database (created automatically; holds user accounts and password hashes)
+data/*.db
+data/*.db-journal
+
+# Editor / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Streamlit local secrets
+.streamlit/secrets.toml 
