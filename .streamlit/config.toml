@@ -1,0 +1,16 @@
+# TechBridge — calm academic theme.
+# Base colours are set here; app.py adds role-based accents (Consumer = slate blue,
+# Producer = deep green) and card / tab / button styling with injected CSS.
+
+[theme]
+base = "light"
+primaryColor = "#3B6E8C"              # soft slate blue (Consumer accent; widgets default)
+backgroundColor = "#F8FAFC"           # warm off-white main background
+secondaryBackgroundColor = "#EFF4F8"  # soft mist: sidebar, inputs, cards
+textColor = "#1E293B"                 # deep charcoal for crisp, readable text
+font = "sans serif"
+
+[client]
+# Hides the app menu (including the light/dark switch), so the calm light palette and the
+# role colours always render as designed.
+toolbarMode = "minimal" 

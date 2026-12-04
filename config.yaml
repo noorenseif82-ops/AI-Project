@@ -8,6 +8,11 @@ paths:
   raw_data_path: data/raw/courses.csv
   processed_data_path: data/processed/cleaned_courses.csv
   db_path: data/techbridge.db
+  summary_path: data/processed/pipeline_summary.json   # written by the Summary step
+
+# Terminal logging for the pipeline (python -m src.data_processor) and the Streamlit app.
+logging:
+  level: INFO          # DEBUG, INFO, WARNING, ERROR
 
 # Maps the raw Coursera column names to the internal schema used everywhere else.
 columns:
@@ -209,6 +214,7 @@ model:
   max_features: 5000
   ngram_range: [1, 2]
   min_similarity: 0.01          # results below this cosine score are dropped
+  weak_match_threshold: 25      # best match below this % -> the app explains results are weak
   evaluation_queries:
     - python data structures
     - machine learning
@@ -217,12 +223,58 @@ model:
     - cloud computing aws
     - web development javascript
 
+  # Qualitative error analysis for the README / project report. The tests re-run these queries,
+  # so the documented behaviour stays true if the data or model changes. (In the app, users get
+  # short contextual notices instead: unknown words, typos, no results, weak matches.)
+  error_analysis_cases:
+    - query: web development javascript
+      intent: A JavaScript programming course for web development.
+      observation: >-
+        The top match is "Develop a Company Website with Wix", a no-code website builder,
+        because its skill tags contain "Web Development".
+      cause: >-
+        TF-IDF matches words, not intent. "javascript" does not appear anywhere in the catalog
+        (there is no JavaScript course), so the shared words "web development" decide the ranking.
+      limitation: Lexical matching
+    - query: python for absolute beginners
+      intent: An introductory Python programming course.
+      observation: >-
+        "Biology Meets Programming: Bioinformatics for Beginners" ranks first, well above the
+        general Python programming courses.
+      cause: >-
+        The course uses Python, but it wins mainly because its title also contains the generic
+        word "beginners". TF-IDF cannot tell that "python" is the real intent and "beginners"
+        only describes the level, so a domain-specific course beats general Python courses.
+      limitation: Lexical matching
+    - query: neural nets
+      intent: Courses about neural networks and deep learning.
+      observation: >-
+        Results are weak (low match scores) and the top result is not a deep-learning course.
+      cause: >-
+        "nets" is not in the model's vocabulary, so only "neural" is matched; TF-IDF has no
+        notion of synonyms ("nets" = "networks").
+      limitation: No semantic understanding
+    - query: ethical hacking
+      intent: Cybersecurity / penetration-testing courses.
+      observation: >-
+        No results, even though the catalog contains several cybersecurity courses.
+      cause: >-
+        Neither word appears in the course titles or skill tags, so the query vector is empty.
+      limitation: Vocabulary gaps
+    - query: aprendizaje automático
+      intent: Machine learning courses, asked in Spanish.
+      observation: No results, although English machine-learning courses exist.
+      cause: >-
+        Neither Spanish word appears in the catalog's vocabulary, and the model compares words,
+        not meanings, so it cannot connect them to "machine learning".
+      limitation: No cross-language matching
+
 app:
   title: "TechBridge — Smart Academic Hub & AI Course Recommender"
   page_icon: ":material/school:"
   layout: wide
-  roles: [Producer, Consumer]
   resource_types: [Summary, Video, Training]
-  max_upload_mb: 5
-  top_skills_n: 10
-  top_providers_n: 10 
+  max_upload_mb: 10            # largest .pdf / .md / .txt upload for summaries
+  max_pdf_pages: 100           # pages read from an uploaded PDF
+  top_providers_n: 10
+  profile_refresh_seconds: 15   # Profile → My Progress re-reads the database this often 

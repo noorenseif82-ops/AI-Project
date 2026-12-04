@@ -1,0 +1,144 @@
+{
+  "generated_at": "2026-12-03 18:28:44",
+  "rows_loaded": 988,
+  "rows_exported": 93,
+  "stages": [
+    {
+      "stage": "Load",
+      "rows": 988,
+      "change": 0,
+      "details": "988 rows x 8 columns read from the raw CSV"
+    },
+    {
+      "stage": "Validate",
+      "rows": 988,
+      "change": 0,
+      "details": "8 passed, 0 warning(s), 0 failed"
+    },
+    {
+      "stage": "Clean",
+      "rows": 988,
+      "change": 0,
+      "details": "no rows removed; filled 182 missing skills and 32 missing prices; 42 missing ratings left empty"
+    },
+    {
+      "stage": "Filter (CS only)",
+      "rows": 93,
+      "change": -895,
+      "details": "kept 93 Computer Science / IT courses, removed 895 others"
+    },
+    {
+      "stage": "Transform",
+      "rows": 93,
+      "change": 0,
+      "details": "added combined_features (title x2 + skills + level) and course_id"
+    },
+    {
+      "stage": "Export",
+      "rows": 93,
+      "change": 0,
+      "details": "saved to cleaned_courses.csv"
+    }
+  ],
+  "validation": {
+    "passed": true,
+    "counts": {
+      "pass": 8,
+      "warn": 0,
+      "fail": 0
+    },
+    "checks": [
+      {
+        "name": "Non-empty file",
+        "status": "pass",
+        "detail": "988 rows x 8 columns."
+      },
+      {
+        "name": "Required columns",
+        "status": "pass",
+        "detail": "All required and expected columns are present."
+      },
+      {
+        "name": "Config values",
+        "status": "pass",
+        "detail": "All pipeline and model settings are valid."
+      },
+      {
+        "name": "Rating range",
+        "status": "pass",
+        "detail": "All ratings are numeric and within 0-5 (42 missing)."
+      },
+      {
+        "name": "Title and URL present",
+        "status": "pass",
+        "detail": "Every row has a title and a URL."
+      },
+      {
+        "name": "Duplicates",
+        "status": "pass",
+        "detail": "No duplicate rows or URLs."
+      },
+      {
+        "name": "Level values",
+        "status": "pass",
+        "detail": "Every level is Beginner, Intermediate, Advanced or Mixed."
+      },
+      {
+        "name": "Missing values",
+        "status": "pass",
+        "detail": "price: 32, skills: 182, rating: 42, num_reviews: 42 (handled during cleaning)."
+      }
+    ],
+    "stats": {
+      "rows": 988,
+      "columns": 8,
+      "column_names": [
+        "url",
+        "price",
+        "course_by",
+        "title",
+        "skills",
+        "ratings",
+        "reviews",
+        "level, type and duration"
+      ],
+      "rating_min": 3.6,
+      "rating_max": 5.0,
+      "ratings_missing": 42,
+      "ratings_invalid": 0,
+      "rows_missing_title_or_url": 0,
+      "duplicate_rows": 0,
+      "duplicate_urls": 0,
+      "unknown_levels": 0,
+      "missing_values": {
+        "price": 32,
+        "skills": 182,
+        "rating": 42,
+        "num_reviews": 42
+      }
+    }
+  },
+  "cleaning": {
+    "rows_in": 988,
+    "dropped_missing_title_or_url": 0,
+    "duplicates_removed": 0,
+    "invalid_ratings_cleared": 0,
+    "missing_ratings_kept_empty": 42,
+    "missing_skills_filled": 182,
+    "missing_price_filled": 32,
+    "rows_out": 988
+  },
+  "dataset": {
+    "courses": 93,
+    "providers": 49,
+    "levels": {
+      "Beginner": 54,
+      "Intermediate": 22,
+      "Mixed": 15,
+      "Advanced": 2
+    },
+    "average_rating": 4.61,
+    "courses_without_rating": 9
+  },
+  "text": "Pipeline summary\n------------------------------------------------------------------------\nLoad                988 rows          988 rows x 8 columns read from the raw CSV\nValidate            988 rows          8 passed, 0 warning(s), 0 failed\nClean               988 rows          no rows removed; filled 182 missing skills and 32 missing prices; 42 missing ratings left empty\nFilter (CS only)     93 rows (-895)   kept 93 Computer Science / IT courses, removed 895 others\nTransform            93 rows          added combined_features (title x2 + skills + level) and course_id\nExport               93 rows          saved to cleaned_courses.csv\n------------------------------------------------------------------------\n988 rows loaded -> 93 CS courses exported"
+}

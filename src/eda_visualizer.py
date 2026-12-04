@@ -1,17 +1,26 @@
 """
-Exploratory Data Analysis for the CS-filtered course catalog.
+Visualizations for TechBridge.
 
-Every ``plot_*`` function takes the processed DataFrame and returns a
-``matplotlib.figure.Figure`` (it never calls ``plt.show()``), so the same
-figures work in Streamlit (``st.pyplot(fig)``), notebooks and scripts.
+Two families of charts:
 
-Visual style: one hue per chart (identity is carried by the axis labels, not
-color), a light recessive grid, and text in neutral inks.
+* **Catalog charts (Matplotlib / Seaborn)** — exploratory analysis of the CS course catalog:
+  courses by difficulty level and top course providers. Each ``plot_*`` function returns a
+  ``matplotlib.figure.Figure`` (never calls ``plt.show()``) so it works in Streamlit,
+  notebooks and scripts.
+* **Profile "My Progress" charts (Plotly)** — interactive charts built from a user's live
+  activity. The ``progress_*`` functions turn database rows into tidy DataFrames (easy to
+  test); the ``*_figure`` functions turn those into Plotly figures. Plotly is imported only
+  when a figure is built, so the rest of the project does not depend on it.
+
+Colours: calm academic tones. Interaction types keep the same colour everywhere
+(ratings = slate blue, comments = warm amber, bookmarks = sage green; validated for
+colour-blind separation), and single-series charts take the accent colour of the user's
+active mode (Consumer = slate blue, Producer = deep green).
 """
 
 from __future__ import annotations
 
-from collections import Counter
+import logging
 from typing import Any
 
 import matplotlib
@@ -22,42 +31,68 @@ import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import seaborn as sns  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.ticker import MaxNLocator  # noqa: E402
 
-from src.data_processor import match_keywords  # noqa: E402
+logger = logging.getLogger("src.eda_visualizer")
 
-PRIMARY = "#257de0"
-TEXT = "#191919"
-TEXT_MUTED = "#666666"
-GRID = "#e6e6e6"
 LEVEL_ORDER = ["Beginner", "Intermediate", "Advanced", "Mixed"]
 
+# Calm academic palette shared by both chart families.
+INK = "#1E293B"          # deep charcoal text
+MUTED = "#64748B"        # secondary text
+GRID = "#E2E8F0"         # light dividers
+CONSUMER_ACCENT = "#3B6E8C"
+PRODUCER_ACCENT = "#2D6A4F"
 
-def _style_axes(ax: plt.Axes, value_axis: str = "y") -> None:
-    """Apply the shared, recessive axis style."""
-    ax.set_facecolor("white")
+# Light/dark steps for the catalog charts (backgrounds are transparent in both).
+MPL_THEMES = {
+    "light": {"bar": CONSUMER_ACCENT, "text": INK, "muted": MUTED, "grid": GRID,
+              "export_background": "#FFFFFF"},
+    "dark": {"bar": "#6A9CBB", "text": "#F1F5F9", "muted": "#A3B1C2", "grid": "#334155",
+             "export_background": "#0F172A"},
+}
+TRANSPARENT = "none"   # figures blend into the app's own background
+
+
+def _mpl_theme(dark: bool) -> dict[str, str]:
+    return MPL_THEMES["dark" if dark else "light"]
+
+
+# =============================================================================
+# Catalog charts (Matplotlib / Seaborn)
+# =============================================================================
+
+def _new_figure(width: float, height: float) -> tuple[Figure, plt.Axes]:
+    fig, ax = plt.subplots(figsize=(width, height))
+    fig.patch.set_facecolor(TRANSPARENT)
+    return fig, ax
+
+
+def _style_axes(ax: plt.Axes, value_axis: str, theme: dict[str, str]) -> None:
+    """Shared, recessive axis style (grid on the value axis only)."""
+    ax.set_facecolor(TRANSPARENT)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
-        ax.spines[side].set_color(GRID)
-    ax.tick_params(colors=TEXT_MUTED, labelsize=9, length=0)
-    ax.grid(axis=value_axis, color=GRID, linewidth=0.8)
+        ax.spines[side].set_color(theme["grid"])
+    ax.tick_params(colors=theme["muted"], labelsize=9, length=0)
+    ax.grid(axis=value_axis, color=theme["grid"], linewidth=0.8)
     ax.set_axisbelow(True)
-    ax.title.set_color(TEXT)
-    ax.xaxis.label.set_color(TEXT_MUTED)
-    ax.yaxis.label.set_color(TEXT_MUTED)
+    ax.xaxis.label.set_color(theme["muted"])
+    ax.yaxis.label.set_color(theme["muted"])
 
 
-def _empty_figure(message: str) -> Figure:
+def _empty_figure(message: str, dark: bool = False) -> Figure:
     """A placeholder figure used when there is nothing to plot."""
-    fig, ax = plt.subplots(figsize=(7, 3))
+    theme = _mpl_theme(dark)
+    fig, ax = _new_figure(7, 3)
+    ax.set_facecolor(TRANSPARENT)
     ax.axis("off")
-    ax.text(0.5, 0.5, message, ha="center", va="center", color=TEXT_MUTED, fontsize=11)
+    ax.text(0.5, 0.5, message, ha="center", va="center", color=theme["muted"], fontsize=11)
     return fig
 
 
 def get_summary_stats(df: pd.DataFrame) -> dict[str, Any]:
-    """Headline numbers for the dashboard (course, provider and skill counts, average rating)."""
+    """Headline numbers for the app (course, provider and skill counts, average rating)."""
     skills = {s.strip().lower() for cell in df.get("skills", []) for s in str(cell).split(",") if s.strip()}
     rating = pd.to_numeric(df.get("rating", pd.Series(dtype=float)), errors="coerce")
     return {
@@ -68,196 +103,111 @@ def get_summary_stats(df: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def count_skills(df: pd.DataFrame, technical_keywords: list[str] | None = None) -> pd.Series:
-    """Frequency of every individual skill tag across the dataset, most common first.
-
-    Args:
-        df: Processed courses.
-        technical_keywords: If given, only tags matching one of these keywords are counted
-            (Coursera also tags CS courses with soft skills such as "Leadership").
-    """
-    counter: Counter[str] = Counter()
-    for cell in df.get("skills", pd.Series(dtype=str)).fillna(""):
-        tags = {s.strip() for s in str(cell).split(",") if s.strip()}
-        if technical_keywords:
-            tags = {t for t in tags if match_keywords(t, technical_keywords)}
-        counter.update(tags)
-    return pd.Series(counter, dtype=int).sort_values(ascending=False)
-
-
-def plot_level_distribution(df: pd.DataFrame) -> Figure:
+def plot_level_distribution(df: pd.DataFrame, dark: bool = False) -> Figure:
     """Bar chart: number of CS courses per difficulty level (fixed level order)."""
     if df.empty or "level" not in df:
-        return _empty_figure("No courses to display")
+        return _empty_figure("No courses to display", dark)
+    theme = _mpl_theme(dark)
     counts = df["level"].value_counts().reindex(LEVEL_ORDER, fill_value=0)
-    fig, ax = plt.subplots(figsize=(7, 4))
-    sns.barplot(x=counts.index, y=counts.values, color=PRIMARY, width=0.55, ax=ax)
+    fig, ax = _new_figure(7, 4)
+    sns.barplot(saturation=1, x=counts.index, y=counts.values, color=theme["bar"], width=0.55, ax=ax)
     for i, v in enumerate(counts.values):
-        ax.text(i, v, f"{v}", ha="center", va="bottom", fontsize=9, color=TEXT, fontweight="bold")
-    ax.set_title("CS courses by difficulty level", loc="left", fontsize=12, fontweight="bold")
+        ax.text(i, v, f"{v}", ha="center", va="bottom", fontsize=9, color=theme["text"], fontweight="bold")
+    ax.set_title("CS courses by difficulty level", loc="left", fontsize=12, fontweight="bold",
+                 color=theme["text"])
     ax.set_xlabel("")
     ax.set_ylabel("Number of courses")
-    _style_axes(ax, "y")
+    _style_axes(ax, "y", theme)
     fig.tight_layout()
     return fig
 
 
-def plot_top_skills(
-    df: pd.DataFrame, top_n: int = 10, technical_keywords: list[str] | None = None
-) -> Figure:
-    """Horizontal bar chart: the ``top_n`` most frequent (technical) skill tags.
-
-    Pass ``config["cs_filter"]["skill_keywords"]`` as ``technical_keywords`` to exclude soft skills.
-    """
-    skills = count_skills(df, technical_keywords).head(top_n)
-    if skills.empty:
-        return _empty_figure("No skill tags available")
-    fig, ax = plt.subplots(figsize=(7, 0.42 * len(skills) + 1.2))
-    sns.barplot(x=skills.values, y=skills.index, color=PRIMARY, orient="h", ax=ax)
-    for i, v in enumerate(skills.values):
-        ax.text(v, i, f"  {v}", va="center", fontsize=9, color=TEXT)
-    ax.set_title(f"Top {len(skills)} technical skills", loc="left", fontsize=12, fontweight="bold")
-    ax.set_xlabel("Courses teaching the skill")
-    ax.set_ylabel("")
-    _style_axes(ax, "x")
-    fig.tight_layout()
-    return fig
-
-
-def plot_rating_distribution(df: pd.DataFrame) -> Figure:
-    """Histogram of course ratings (courses without a rating are excluded and counted in the subtitle)."""
-    ratings = pd.to_numeric(df.get("rating", pd.Series(dtype=float)), errors="coerce")
-    valid = ratings.dropna()
-    if valid.empty:
-        return _empty_figure("No ratings available")
-    fig, ax = plt.subplots(figsize=(7, 4))
-    bins = [x / 10 for x in range(int(valid.min() * 10) - 1, 52)]
-    sns.histplot(valid, bins=bins, color=PRIMARY, edgecolor="white", linewidth=2, alpha=1, ax=ax)
-    ax.axvline(valid.mean(), color=TEXT, linestyle="--", linewidth=1.2, label=f"Mean {valid.mean():.2f}")
-    ax.legend(loc="upper left", frameon=False, fontsize=9, labelcolor=TEXT)
-    ax.yaxis.set_major_locator(MaxNLocator(integer=True))
-    missing = int(ratings.isna().sum())
-    ax.set_title("Distribution of course ratings", loc="left", fontsize=12, fontweight="bold")
-    note = f" ({missing} unrated course(s) excluded)" if missing else ""
-    ax.set_xlabel(f"Rating (out of 5){note}")
-    ax.set_ylabel("Number of courses")
-    _style_axes(ax, "y")
-    fig.tight_layout()
-    return fig
-
-
-def plot_top_providers(df: pd.DataFrame, top_n: int = 10) -> Figure:
+def plot_top_providers(df: pd.DataFrame, top_n: int = 10, dark: bool = False) -> Figure:
     """Horizontal bar chart: providers offering the most CS courses."""
     if df.empty or "provider" not in df:
-        return _empty_figure("No providers to display")
+        return _empty_figure("No providers to display", dark)
+    theme = _mpl_theme(dark)
     counts = df["provider"].value_counts().head(top_n)
-    fig, ax = plt.subplots(figsize=(7, 0.42 * len(counts) + 1.2))
-    sns.barplot(x=counts.values, y=counts.index, color=PRIMARY, orient="h", ax=ax)
+    fig, ax = _new_figure(7, 0.42 * len(counts) + 1.2)
+    sns.barplot(saturation=1, x=counts.values, y=counts.index, color=theme["bar"], orient="h", ax=ax)
     for i, v in enumerate(counts.values):
-        ax.text(v, i, f"  {v}", va="center", fontsize=9, color=TEXT)
-    ax.set_title(f"Top {len(counts)} course providers", loc="left", fontsize=12, fontweight="bold")
+        ax.text(v, i, f"  {v}", va="center", fontsize=9, color=theme["text"])
+    ax.set_title(f"Top {len(counts)} course providers", loc="left", fontsize=12, fontweight="bold",
+                 color=theme["text"])
     ax.set_xlabel("Number of CS courses")
     ax.set_ylabel("")
-    _style_axes(ax, "x")
+    _style_axes(ax, "x", theme)
     fig.tight_layout()
     return fig
 
 
-def plot_ratings_and_providers(df: pd.DataFrame, top_n: int = 10) -> Figure:
-    """Two-panel figure combining the rating distribution and the top providers."""
-    if df.empty:
-        return _empty_figure("No courses to display")
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.8), gridspec_kw={"width_ratios": [1, 1.2]})
-    valid = pd.to_numeric(df["rating"], errors="coerce").dropna()
-    if not valid.empty:
-        bins = [x / 10 for x in range(int(valid.min() * 10) - 1, 52)]
-        sns.histplot(valid, bins=bins, color=PRIMARY, edgecolor="white", linewidth=2, alpha=1, ax=ax1)
-        ax1.axvline(valid.mean(), color=TEXT, linestyle="--", linewidth=1.2, label=f"Mean {valid.mean():.2f}")
-        ax1.legend(loc="upper left", frameon=False, fontsize=9, labelcolor=TEXT)
-        ax1.yaxis.set_major_locator(MaxNLocator(integer=True))
-    ax1.set_title("Course ratings", loc="left", fontsize=12, fontweight="bold")
-    ax1.set_xlabel("Rating (out of 5)")
-    ax1.set_ylabel("Number of courses")
-    _style_axes(ax1, "y")
+def figure_to_png(fig: Figure, dpi: int = 150) -> bytes:
+    """Render a figure to transparent PNG bytes (cacheable in Streamlit) and free its memory."""
+    import io
 
-    counts = df["provider"].value_counts().head(top_n)
-    sns.barplot(x=counts.values, y=counts.index, color=PRIMARY, orient="h", ax=ax2)
-    ax2.set_title(f"Top {len(counts)} providers", loc="left", fontsize=12, fontweight="bold")
-    ax2.set_xlabel("Number of CS courses")
-    ax2.set_ylabel("")
-    _style_axes(ax2, "x")
-    fig.tight_layout()
-    return fig
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=dpi, bbox_inches="tight", transparent=True)
+    plt.close(fig)
+    return buffer.getvalue()
 
 
-def save_all_figures(
-    df: pd.DataFrame, output_dir: str, top_n: int = 10, technical_keywords: list[str] | None = None
-) -> list[str]:
-    """Render every chart to PNG files in ``output_dir`` (handy for reports). Returns the file paths."""
+CATALOG_CHARTS = ("levels", "providers")
+
+
+def catalog_figure(chart: str, df: pd.DataFrame, config: dict[str, Any], dark: bool = False) -> Figure:
+    """One of the catalog charts by name: ``levels`` or ``providers``."""
+    if chart == "levels":
+        return plot_level_distribution(df, dark)
+    if chart == "providers":
+        return plot_top_providers(df, config.get("app", {}).get("top_providers_n", 10), dark)
+    raise ValueError(f"Unknown chart {chart!r}; expected one of {CATALOG_CHARTS}")
+
+
+def save_all_figures(df: pd.DataFrame, output_dir: str, top_n: int = 10, dark: bool = False) -> list[str]:
+    """Render the catalog charts to PNG files in ``output_dir`` (handy for reports)."""
     from pathlib import Path
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     figures = {
-        "level_distribution.png": plot_level_distribution(df),
-        "top_skills.png": plot_top_skills(df, top_n, technical_keywords),
-        "rating_distribution.png": plot_rating_distribution(df),
-        "top_providers.png": plot_top_providers(df, top_n),
+        "level_distribution.png": plot_level_distribution(df, dark),
+        "top_providers.png": plot_top_providers(df, top_n, dark),
     }
     paths = []
     for name, fig in figures.items():
         path = out / name
-        fig.savefig(path, dpi=150, bbox_inches="tight")
+        fig.savefig(path, dpi=150, bbox_inches="tight", facecolor=_mpl_theme(dark)["export_background"])
         plt.close(fig)
         paths.append(str(path))
+    logger.info("Saved %d catalog figures to %s", len(paths), out)
     return paths
 
 
 # =============================================================================
-# Profile "My Progress" charts (interactive Vega-Lite specs)
+# Profile "My Progress" — data preparation (pure pandas, tested)
 # =============================================================================
-# Each ``progress_*`` data function returns a tidy DataFrame (easy to test); each
-# ``*_spec`` function turns one into a Vega-Lite dict for ``st.vega_lite_chart``.
-# Hover tooltips come built in. Colors follow the entity, never its rank:
-# ratings are always blue, comments orange, bookmarks aqua - in every chart.
 
 INTERACTION_LABELS = {"rating": "Ratings", "comment": "Comments", "bookmark": "Bookmarks"}
 INTERACTION_ORDER = ["Ratings", "Comments", "Bookmarks"]
+# Validated categorical colours (colour-blind check: pass with legend + hover as secondary cues).
+INTERACTION_COLORS = {"Ratings": "#2E6E9E", "Comments": "#C27A2C", "Bookmarks": "#2F8F6F"}
 CONTENT_TYPE_ORDER = ["Course", "Summary", "Video", "Training"]
 PUBLISHED_TYPE_ORDER = ["Summary", "Video", "Training"]
 PUBLISHED_TYPE_LABELS = {"Summary": "Summaries", "Video": "Videos", "Training": "Training directory"}
 
-# Validated categorical slots 1-3 (blue, orange, aqua), stepped separately for each theme.
-_THEMES = {
-    "light": {"series": ["#257de0", "#f47230", "#00b894"], "surface": "#ffffff", "text": "#191919"},
-    "dark": {"series": ["#338ced", "#e76624", "#00a888"], "surface": "#0e1117", "text": "#efefef"},
-}
-
-
-def _theme(dark: bool) -> dict[str, Any]:
-    return _THEMES["dark" if dark else "light"]
-
-
-def _to_date(series: pd.Series) -> pd.Series:
-    """SQLite ``datetime('now')`` strings -> ``YYYY-MM-DD`` (UTC day)."""
-    return pd.to_datetime(series, errors="coerce").dt.strftime("%Y-%m-%d")
-
-
-# ---- data preparation ---------------------------------------------------------
 
 def progress_interaction_counts(interactions: pd.DataFrame) -> pd.DataFrame:
-    """Count of the user's ratings, comments and bookmarks (all three rows, zeros included)."""
+    """Count of ratings, comments and bookmarks (all three rows, zeros included)."""
     counts = (interactions.get("interaction_type", pd.Series(dtype=str))
               .map(INTERACTION_LABELS).value_counts())
     return pd.DataFrame({"type": INTERACTION_ORDER,
                          "count": [int(counts.get(t, 0)) for t in INTERACTION_ORDER]})
 
 
-def progress_content_breakdown(interactions: pd.DataFrame, by: str, top_n: int = 8) -> pd.DataFrame:
-    """Distinct resources the user engaged with, grouped by ``"type"``, ``"level"`` or ``"topic"``.
-
-    ``topic`` splits each resource's comma-separated skills and keeps the ``top_n`` most common.
-    """
+def progress_content_breakdown(interactions: pd.DataFrame, by: str) -> pd.DataFrame:
+    """Distinct resources the user engaged with, grouped by ``"type"`` or ``"level"``."""
+    if by not in ("type", "level"):
+        raise ValueError("by must be 'type' or 'level'")
     if interactions.empty:
         return pd.DataFrame(columns=["category", "count"])
     resources = interactions.drop_duplicates("resource_id")
@@ -265,30 +215,13 @@ def progress_content_breakdown(interactions: pd.DataFrame, by: str, top_n: int =
         counts = resources["resource_type"].value_counts()
         order = [t for t in CONTENT_TYPE_ORDER if counts.get(t, 0) > 0]
         return pd.DataFrame({"category": order, "count": [int(counts[t]) for t in order]})
-    if by == "level":
-        counts = resources["level"].fillna("Mixed").replace("", "Mixed").value_counts()
-        return pd.DataFrame({"category": LEVEL_ORDER,
-                             "count": [int(counts.get(lvl, 0)) for lvl in LEVEL_ORDER]})
-    if by == "topic":
-        counter: Counter[str] = Counter()
-        for cell in resources["skills"].fillna(""):
-            counter.update({s.strip() for s in str(cell).split(",") if s.strip()})
-        top = counter.most_common(top_n)
-        return pd.DataFrame(top, columns=["category", "count"])
-    raise ValueError("by must be 'type', 'level' or 'topic'")
-
-
-def progress_activity_timeline(interactions: pd.DataFrame) -> pd.DataFrame:
-    """Interactions per day and type: columns ``date``, ``type``, ``count``."""
-    if interactions.empty:
-        return pd.DataFrame(columns=["date", "type", "count"])
-    df = pd.DataFrame({"date": _to_date(interactions["created_at"]),
-                       "type": interactions["interaction_type"].map(INTERACTION_LABELS)}).dropna()
-    return df.groupby(["date", "type"]).size().reset_index(name="count")
+    counts = resources["level"].fillna("Mixed").replace("", "Mixed").value_counts()
+    return pd.DataFrame({"category": LEVEL_ORDER,
+                         "count": [int(counts.get(lvl, 0)) for lvl in LEVEL_ORDER]})
 
 
 def progress_published_counts(resources: pd.DataFrame) -> pd.DataFrame:
-    """A producer's published items per content type (Summaries, Videos, Training directory)."""
+    """Published items per content type (Summaries, Videos, Training directory), zeros included."""
     counts = resources.get("resource_type", pd.Series(dtype=str)).value_counts()
     return pd.DataFrame({"type": [PUBLISHED_TYPE_LABELS[t] for t in PUBLISHED_TYPE_ORDER],
                          "count": [int(counts.get(t, 0)) for t in PUBLISHED_TYPE_ORDER]})
@@ -297,103 +230,95 @@ def progress_published_counts(resources: pd.DataFrame) -> pd.DataFrame:
 def progress_engagement_breakdown(received: pd.DataFrame, by: str = "type", top_n: int = 10) -> pd.DataFrame:
     """Ratings / comments / bookmarks received, per content type (``by="type"``) or per item
     (``by="item"``, the ``top_n`` most engaged). Columns: ``category``, ``type``, ``count``."""
+    if by not in ("type", "item"):
+        raise ValueError("by must be 'type' or 'item'")
     if received.empty:
         return pd.DataFrame(columns=["category", "type", "count"])
     df = received.assign(type=received["interaction_type"].map(INTERACTION_LABELS))
     if by == "type":
         df = df.assign(category=df["resource_type"].map(PUBLISHED_TYPE_LABELS).fillna(df["resource_type"]))
-    elif by == "item":
+    else:
         top_items = df["title"].value_counts().head(top_n).index
         df = df[df["title"].isin(top_items)].assign(category=lambda d: d["title"])
-    else:
-        raise ValueError("by must be 'type' or 'item'")
     return df.groupby(["category", "type"]).size().reset_index(name="count")
 
 
-def progress_publishing_timeline(resources: pd.DataFrame) -> pd.DataFrame:
-    """Items published per day: columns ``date``, ``count``."""
-    if resources.empty:
-        return pd.DataFrame(columns=["date", "count"])
-    dates = _to_date(resources["created_at"]).dropna()
-    return dates.value_counts().sort_index().rename_axis("date").reset_index(name="count")
+# =============================================================================
+# Profile "My Progress" — interactive Plotly figures
+# =============================================================================
+
+def _go() -> Any:
+    """Import Plotly lazily (only the profile charts need it)."""
+    try:
+        import plotly.graph_objects as go
+    except ImportError as exc:  # pragma: no cover - depends on environment
+        raise ImportError("The profile charts need Plotly: python -m pip install -r requirements.txt") from exc
+    return go
 
 
-# ---- Vega-Lite specs ------------------------------------------------------------
+def _count_axis(max_value: float, title: str, horizontal: bool) -> dict[str, Any]:
+    """Axis settings for whole-number counts.
 
-def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
-    return df.to_dict(orient="records")
-
-
-def bar_spec(df: pd.DataFrame, category: str, value: str, order: list[str] | None = None,
-             value_title: str = "Count", dark: bool = False, height: int | None = None) -> dict[str, Any]:
-    """Single-series horizontal bar chart with value labels and tooltips."""
-    order = order or df[category].tolist()
-    theme = _theme(dark)
-    color = theme["series"][0]
-    y = {"field": category, "type": "nominal", "sort": order, "title": None,
-         "axis": {"labelLimit": 220}, "scale": {"paddingInner": 0.35}}
-    x = {"field": value, "type": "quantitative", "title": value_title,
-         "axis": {"tickMinStep": 1, "format": "d"}}
-    return {
-        "height": height or max(90, 34 * len(order)),
-        "data": {"values": _records(df)},
-        "encoding": {"y": y, "x": x},
-        "layer": [
-            {"mark": {"type": "bar", "color": color, "cornerRadiusEnd": 4},
-             "encoding": {"tooltip": [{"field": category, "type": "nominal", "title": "Category"},
-                                      {"field": value, "type": "quantitative", "title": value_title}]}},
-            {"mark": {"type": "text", "align": "left", "dx": 4, "fontWeight": "bold", "color": theme["text"]},
-             "encoding": {"text": {"field": value, "type": "quantitative"}}},
-        ],
-    }
+    * small counts step by 1, so tick labels never repeat (``0, 1, 1, 2``)
+    * horizontal bars get extra room on the right, so value labels are never cut off
+    """
+    top = max(float(max_value), 1.0)
+    axis: dict[str, Any] = dict(title_text=title, gridcolor=GRID, zeroline=False, tickformat="d",
+                                color=MUTED, range=[0, top * (1.18 if horizontal else 1.12) + 0.4])
+    if top <= 10:
+        axis.update(tickmode="linear", tick0=0, dtick=1)
+    return axis
 
 
-def stacked_bar_spec(df: pd.DataFrame, category: str, order: list[str] | None = None,
-                     dark: bool = False) -> dict[str, Any]:
+def _apply_layout(fig: Any, height: int, legend: bool = False, bargap: float = 0.35) -> Any:
+    """Calm, readable shared layout: transparent background, light grid, charcoal text."""
+    fig.update_layout(
+        height=height,
+        margin=dict(l=8, r=24, t=36 if legend else 12, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color=INK, size=13),
+        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=GRID, font=dict(color=INK)),
+        showlegend=legend,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, title=dict(text="")),
+        bargap=bargap,
+    )
+    return fig
+
+
+def bar_figure(df: pd.DataFrame, category: str, value: str, order: list[str] | None = None,
+               value_title: str = "Count", color: str = CONSUMER_ACCENT, height: int | None = None) -> Any:
+    """Single-series horizontal bar chart with value labels and hover details."""
+    go = _go()
+    totals = df.groupby(category, sort=False)[value].sum()        # duplicate names are combined
+    order = list(dict.fromkeys(order or totals.index.tolist()))
+    values = [int(totals.get(c, 0)) for c in order]
+    fig = go.Figure(go.Bar(
+        x=values, y=order, orientation="h",
+        marker=dict(color=color, line=dict(width=0)),
+        text=values, textposition="outside", cliponaxis=False,
+        hovertemplate="%{y}: %{x}<extra></extra>",
+    ))
+    fig.update_yaxes(autorange="reversed", showgrid=False, title_text="", type="category")
+    fig.update_xaxes(**_count_axis(max(values or [0]), value_title, horizontal=True))
+    return _apply_layout(fig, height or max(150, 46 * len(order) + 70))
+
+
+def stacked_bar_figure(df: pd.DataFrame, category: str, order: list[str] | None = None) -> Any:
     """Horizontal bars stacked by interaction type (Ratings / Comments / Bookmarks)."""
-    theme = _theme(dark)
-    order = order or (df.groupby(category)["count"].sum().sort_values(ascending=False).index.tolist())
-    return {
-        "height": max(90, 38 * len(order)),
-        "data": {"values": _records(df)},
-        "mark": {"type": "bar", "stroke": theme["surface"], "strokeWidth": 2},
-        "encoding": {
-            "y": {"field": category, "type": "nominal", "sort": order, "title": None,
-                  "axis": {"labelLimit": 220}, "scale": {"paddingInner": 0.35}},
-            "x": {"field": "count", "type": "quantitative", "aggregate": "sum", "title": "Interactions",
-                  "axis": {"tickMinStep": 1, "format": "d"}},
-            "color": {"field": "type", "type": "nominal", "title": None,
-                      "scale": {"domain": INTERACTION_ORDER, "range": theme["series"]},
-                      "legend": {"orient": "top"}},
-            "order": {"field": "type", "sort": "ascending"},
-            "tooltip": [{"field": category, "type": "nominal", "title": "Item"},
-                        {"field": "type", "type": "nominal", "title": "Interaction"},
-                        {"field": "count", "type": "quantitative", "aggregate": "sum", "title": "Count"}],
-        },
-    }
-
-
-def timeline_spec(df: pd.DataFrame, stacked: bool = True, value_title: str = "Interactions",
-                  dark: bool = False) -> dict[str, Any]:
-    """Daily activity bars over time; stacked by interaction type when ``stacked`` is True."""
-    theme = _theme(dark)
-    x = {"field": "date", "type": "temporal", "timeUnit": "utcyearmonthdate", "title": None,
-         "axis": {"format": "%b %d", "labelAngle": 0}}
-    y = {"field": "count", "type": "quantitative", "aggregate": "sum", "title": value_title,
-         "axis": {"tickMinStep": 1, "format": "d"}}
-    tooltip = [{"field": "date", "type": "temporal", "timeUnit": "utcyearmonthdate",
-                "title": "Day", "format": "%b %d, %Y"}]
-    encoding: dict[str, Any] = {"x": x, "y": y}
-    mark: dict[str, Any] = {"type": "bar", "cornerRadiusEnd": 4 if not stacked else 0}
-    if stacked:
-        encoding["color"] = {"field": "type", "type": "nominal", "title": None,
-                             "scale": {"domain": INTERACTION_ORDER, "range": theme["series"]},
-                             "legend": {"orient": "top"}}
-        encoding["order"] = {"field": "type", "sort": "ascending"}
-        tooltip.append({"field": "type", "type": "nominal", "title": "Interaction"})
-        mark.update({"stroke": theme["surface"], "strokeWidth": 1})
-    else:
-        mark["color"] = theme["series"][0]
-    tooltip.append({"field": "count", "type": "quantitative", "aggregate": "sum", "title": value_title})
-    encoding["tooltip"] = tooltip
-    return {"height": 240, "data": {"values": _records(df)}, "mark": mark, "encoding": encoding} 
+    go = _go()
+    table = df.groupby([category, "type"])["count"].sum().unstack(fill_value=0)   # combine duplicates
+    order = list(dict.fromkeys(order or table.sum(axis=1).sort_values(ascending=False).index.tolist()))
+    table = table.reindex(index=order, columns=INTERACTION_ORDER, fill_value=0)
+    fig = go.Figure()
+    for kind in INTERACTION_ORDER:
+        fig.add_trace(go.Bar(
+            name=kind, x=table[kind].astype(int).tolist(), y=order, orientation="h",
+            marker=dict(color=INTERACTION_COLORS[kind], line=dict(color="#FFFFFF", width=1.5)),
+            hovertemplate=f"%{{y}}<br>{kind}: %{{x}}<extra></extra>",
+        ))
+    fig.update_layout(barmode="stack")
+    fig.update_yaxes(autorange="reversed", showgrid=False, title_text="", type="category")
+    fig.update_xaxes(**_count_axis(int(table.sum(axis=1).max()) if len(table) else 0,
+                                   "Interactions", horizontal=True))
+    return _apply_layout(fig, max(170, 50 * len(order) + 90), legend=True)  

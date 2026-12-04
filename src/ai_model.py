@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 from typing import Any, Optional
 
 import numpy as np
@@ -26,9 +27,11 @@ import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from src.data_processor import load_config, load_processed_data, normalize_text
+from src.data_processor import load_config, load_processed_data, normalize_text, setup_logging
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("src.ai_model")
+
+SEARCH_COLUMNS = ["course_id", "title", "provider", "level", "match"]
 
 RESULT_COLUMNS = ["course_id", "title", "provider", "skills", "level", "rating",
                   "num_reviews", "url", "similarity", "match_score"]
@@ -110,6 +113,50 @@ class CourseRecommender:
         close = difflib.get_close_matches(query, lowered.tolist(), n=1, cutoff=0.6)
         return int(lowered.tolist().index(close[0])) if close else None
 
+    def search_courses(self, text: str, limit: int = 5) -> pd.DataFrame:
+        """Find catalog courses for free text typed by the user (used by "Similar courses").
+
+        Tries, in order:
+          1. ``title``    - case-insensitive partial title match: the whole text, or every word
+                            of it, appears in the title (exact > starts-with > contains)
+          2. ``spelling`` - titles that are close by spelling (typos)
+          3. ``content``  - the closest courses by TF-IDF content similarity
+
+        Returns:
+            Up to ``limit`` candidates with a ``match`` column naming the strategy used;
+            empty when the text is blank or nothing is related.
+        """
+        self._require_fitted()
+        query = (text or "").strip().lower()
+        if not query:
+            return pd.DataFrame(columns=SEARCH_COLUMNS)
+        lowered = self.df["title"].str.lower().tolist()
+        words = [w for w in re.split(r"[^\w+#]+", query) if w]
+
+        def title_rank(title: str) -> int:
+            if title == query:
+                return 0
+            if title.startswith(query):
+                return 1
+            return 2 if query in title else 3
+
+        hits = [i for i, t in enumerate(lowered)
+                if query in t or (words and all(w in t for w in words))]
+        if hits:
+            hits.sort(key=lambda i: (title_rank(lowered[i]), len(lowered[i]), lowered[i]))
+            found, how = self.df.iloc[hits[:limit]], "title"
+        else:
+            close = difflib.get_close_matches(query, lowered, n=limit, cutoff=0.6)
+            if close:
+                found, how = self.df.iloc[[lowered.index(c) for c in close]], "spelling"
+            else:
+                recs = self.recommend_by_skills(text, top_n=limit)
+                if recs.empty:
+                    return pd.DataFrame(columns=SEARCH_COLUMNS)
+                found = self.df.set_index("course_id").loc[recs["course_id"]].reset_index()
+                how = "content"
+        return found.assign(match=how)[SEARCH_COLUMNS].reset_index(drop=True)
+
     def _rank(
         self,
         scores: np.ndarray,
@@ -171,6 +218,34 @@ class CourseRecommender:
             return pd.DataFrame(columns=RESULT_COLUMNS)
         scores = cosine_similarity(query_vec, self.tfidf_matrix).ravel()
         return self._rank(scores, top_n or self.top_n, level_filter=level_filter)
+
+    # ------------------------------------------------------- query feedback
+    def analyze_query(self, query: str) -> dict[str, Any]:
+        """Explain how a free-text query relates to the catalog vocabulary (for user feedback).
+
+        Returns:
+            ``terms`` - meaningful words in the query (stop words removed),
+            ``known`` - words that appear in at least one course,
+            ``unknown`` - words that appear in no course (the model ignores them),
+            ``suggestions`` - closest catalog word for each unknown word, when one is close
+            enough to be a likely typo (e.g. ``"pyhton" -> "python"``).
+        """
+        self._require_fitted()
+        cleaned = normalize_text(query)
+        if not cleaned:
+            return {"terms": [], "known": [], "unknown": [], "suggestions": {}}
+        analyzer = self.vectorizer.build_analyzer()
+        terms = list(dict.fromkeys(t for t in analyzer(cleaned) if " " not in t))   # unigrams, in order
+        vocabulary = self.vectorizer.vocabulary_
+        known = [t for t in terms if t in vocabulary]
+        unknown = [t for t in terms if t not in vocabulary]
+        words = [w for w in vocabulary if " " not in w]
+        suggestions = {}
+        for term in unknown:
+            close = difflib.get_close_matches(term, words, n=1, cutoff=0.8)
+            if close:
+                suggestions[term] = close[0]
+        return {"terms": terms, "known": known, "unknown": unknown, "suggestions": suggestions}
 
     # ------------------------------------------------------------- evaluation
     @staticmethod
@@ -255,11 +330,11 @@ def recommend_by_skills(query: str, level_filter: Optional[str] = None, top_n: i
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
     cfg = load_config()
+    setup_logging(cfg.get("logging", {}).get("level", "INFO"))
     model = CourseRecommender.from_config(cfg)
     pd.set_option("display.width", 160)
     for q in cfg["model"].get("evaluation_queries", []):
         print(f"\n>>> {q}")
         print(model.recommend_by_skills(q)[["title", "level", "match_score"]].to_string(index=False))
-    print("\nEvaluation:", model.evaluate(cfg["model"].get("evaluation_queries")))
+    print("\nEvaluation:", model.evaluate(cfg["model"].get("evaluation_queries"))) 
